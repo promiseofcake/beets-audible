@@ -19,6 +19,7 @@ from natsort import os_sorted
 
 from .api import (
     AUDIBLE_REGIONS,
+    AUDNEX_UPDATE_MODES,
     get_audible_album_region,
     get_audible_album_url,
     get_book_info,
@@ -46,11 +47,14 @@ class Audible(MetadataSourcePlugin):
                 "keep_series_reference_in_subtitle": True,
                 "goodreads_apikey": None,
                 "region": "us",
+                "audnex_update": "never",
+                "exclude_content_types": ["Podcast"],
             }
         )
         self.config["goodreads_apikey"].redact = True
         # Check that a 'region' value in the config is one of the provided choices
         self.config["region"].as_choice(AUDIBLE_REGIONS)
+        self.config["audnex_update"].as_choice(AUDNEX_UPDATE_MODES)
         # Mapping of asin to cover art urls
         self.cover_art_urls = {}
         # stores paths of downloaded cover art to be used during import
@@ -339,8 +343,17 @@ class Audible(MetadataSourcePlugin):
                     f"Excluded {len(products) - len(products_without_unreleased_entries)} books which have"
                     f" not been released from consideration."
                 )
+            # Keyword searches can also return e.g. podcast episodes, which Audnex can't fetch and which
+            # are never the book being imported, so skip them before making any Audnex requests.
+            excluded_types = set(self.config["exclude_content_types"].as_str_seq())
+            candidates = [p for p in products_without_unreleased_entries if p.get("content_type") not in excluded_types]
+            if len(candidates) < len(products_without_unreleased_entries):
+                self._log.info(
+                    f"Excluded {len(products_without_unreleased_entries) - len(candidates)} results with content"
+                    f" type in {sorted(excluded_types)} from consideration."
+                )
             out = []
-            for p in products_without_unreleased_entries:
+            for p in candidates:
                 try:
                     out.append(self.get_album_info(p["asin"], region))
                 except urllib.error.HTTPError:
@@ -353,7 +366,7 @@ class Audible(MetadataSourcePlugin):
     def get_album_info(self, asin, region) -> AlbumInfo:
         """Returns an AlbumInfo object for a book given its asin."""
 
-        (book, chapters) = get_book_info(asin, region)
+        (book, chapters) = get_book_info(asin, region, self.config["audnex_update"].as_choice(AUDNEX_UPDATE_MODES))
 
         title = book.title
         subtitle = book.subtitle

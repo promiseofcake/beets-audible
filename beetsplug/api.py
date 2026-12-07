@@ -50,9 +50,37 @@ def search_goodreads(api_key: str, keywords: str) -> ET.Element:
     return ET.fromstring(make_request(url))
 
 
-def get_book_info(asin: str, region: str) -> tuple[Book, BookChapters]:
-    book_response = json.loads(make_request(f"{AUDNEX_ENDPOINT}/books/{asin}?region={region}&update=1"))
-    chapter_response = json.loads(make_request(f"{AUDNEX_ENDPOINT}/books/{asin}/chapters?region={region}&update=1"))
+AUDNEX_UPDATE_MODES = ("never", "always", "fallback")
+
+
+def audnex_url(path: str, region: str, update: bool) -> str:
+    params = {"region": region}
+    if update:
+        params["update"] = 1
+    return f"{AUDNEX_ENDPOINT}{path}?{parse.urlencode(params)}"
+
+
+def get_audnex(path: str, region: str, update_mode: str) -> dict:
+    """Fetches an Audnex resource according to ``update_mode``.
+
+    ``never`` uses Audnex's cached data, ``always`` asks Audnex to refresh from Audible first
+    (``update=1``), and ``fallback`` uses cached data and retries with a refresh only if that fails.
+    """
+    if update_mode not in AUDNEX_UPDATE_MODES:
+        raise ValueError(f"invalid audnex update mode {update_mode!r}, expected one of {AUDNEX_UPDATE_MODES}")
+    if update_mode == "always":
+        return json.loads(make_request(audnex_url(path, region, update=True)))
+    try:
+        return json.loads(make_request(audnex_url(path, region, update=False)))
+    except HTTPError:
+        if update_mode == "never":
+            raise
+    return json.loads(make_request(audnex_url(path, region, update=True)))
+
+
+def get_book_info(asin: str, region: str, update_mode: str = "never") -> tuple[Book, BookChapters]:
+    book_response = get_audnex(f"/books/{asin}", region, update_mode)
+    chapter_response = get_audnex(f"/books/{asin}/chapters", region, update_mode)
     book = Book.from_audnex_book(book_response)
     book_chapters = BookChapters.from_audnex_chapter_info(chapter_response)
     return book, book_chapters
