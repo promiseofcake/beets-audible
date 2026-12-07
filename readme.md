@@ -59,6 +59,15 @@ To run from source, see [development setup](development.md)
        # the region value can be set for each book individually during import/re-import
        # also it is automatically derived from 'WOAF' (WWWAUDIOFILE) tag
        # which may contain a URL such as 'https://www.audible.com/pd/ASINSTRING' or 'audible.com'
+     # how book and chapter data is requested from Audnex (https://audnex.us):
+     #   never    - use Audnex's cached data (default)
+     #   always   - ask Audnex to refresh from Audible first (update=1); Audnex often answers this with HTTP 500
+     #   fallback - use cached data, and retry with a refresh only if that request fails
+     audnex_update: never
+     # Audible search results with these content types are skipped before any Audnex lookups.
+     # Keyword searches can return podcast episodes, which are never the book being imported.
+     # Set to [] to consider every result.
+     exclude_content_types: [Podcast]
 
    scrub:
      auto: yes # optional, enabling this is personal preference

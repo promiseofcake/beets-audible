@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- Add the `audnex_update` option (`never`, `always` or `fallback`) to control whether Audnex is asked to refresh data from Audible. It defaults to `never`. Previously every request forced a refresh (`update=1`), which Audnex often rejects with HTTP 500, so no candidates were found (#78).
+- Add the `exclude_content_types` option, default `[Podcast]`, to skip Audible search results such as podcast episodes before any Audnex lookups are made.
+
 ## v1.7.1 (2026-09-16)
 
 ### Fix
