@@ -19,7 +19,7 @@ This is a maintained fork of [Neurrone/beets-audible](https://github.com/Neurron
 1. Download the `.whl` from the release you want and install it into the Python environment where you run Beets. For example:
 
    ```sh
-   python -m pip install './beets_audible-1.7.1+fork.1-py3-none-any.whl'
+   python -m pip install './beets_audible-1.7.1+fork.2-py3-none-any.whl'
    ```
 
    For an offline install, add `--no-index --find-links /path/to/wheelhouse` and supply the dependencies in that wheelhouse. For installation from source, see [development setup](development.md). For Docker, see below.

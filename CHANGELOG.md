@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## v1.7.1+fork.2 (2026-12-13)
+
+- Credit Lucas Kacher for fork contributions alongside Dickson Tan's original copyright notice.
+- Include the MIT license in the wheel and source distribution.
+
 ## v1.7.1+fork.1 (2026-12-13)
 
 ### Features
