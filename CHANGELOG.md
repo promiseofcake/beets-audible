@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- Add the `total_duration` match display field to help distinguish audiobook editions, even when Audible chapters are unavailable.
+## v1.7.1+fork.3 (2026-12-13)
+
+- Add the optional `total_duration` match display field to help distinguish audiobook editions. Audible matches use the catalog runtime even when chapter data is unavailable, while `metadata.yml` matches use the combined length of the local files ([#2](https://github.com/promiseofcake/beets-audible/pull/2)).
 
 ## v1.7.1+fork.2 (2026-12-13)
 
