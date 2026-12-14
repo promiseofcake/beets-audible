@@ -158,6 +158,15 @@ If you're not getting a match for a book, try the following:
 
 When `match_chapters` is enabled, the plugin can use Audible chapter metadata if the number of imported files matches the chapter count. If chapter data is unavailable, the counts differ, or `match_chapters` is disabled, the plugin uses the local tracks in natural filename order. Equal counts can still lead to inaccurate assignments when the files don't match the chapter lengths; set `match_chapters: false` and retry in that case.
 
+To show audiobook runtime when choosing between editions, append `total_duration` to `match.album_disambig_fields`. For example, here are the default fields plus runtime:
+
+```yaml
+match:
+  album_disambig_fields: [data_source, media, year, country, label, catalognum, albumdisambig, total_duration]
+```
+
+Audible candidates use the catalog runtime when available, even if chapters are missing or replaced with local tracks. Candidates from `metadata.yml` use the combined length of the local files.
+
 ### Goodreads for original work first published date
 
 The plugin can search Goodreads to find the original publication date of the work the audiobook is based on by searching on the ASIN. To enable this option you need a Goodreads API key and you must set that key in the audible plugin config

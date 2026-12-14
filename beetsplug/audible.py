@@ -16,6 +16,7 @@ from beets.autotag.hooks import AlbumInfo, TrackInfo
 from beets.metadata_plugins import MetadataSourcePlugin
 from beets.util import PromptChoice, get_most_common_tags
 from beets.util.color import colorize
+from beets.util.units import human_seconds_short
 from natsort import os_sorted
 
 from .api import (
@@ -36,7 +37,13 @@ class LocalTrackInfo(TrackInfo):
     """A track whose title, length and order come from the imported files."""
 
 
-class AsinAlbumInfo(AlbumInfo):
+class AudiobookAlbumInfo(AlbumInfo):
+    """Audiobook candidate with a display-only runtime."""
+
+    IGNORED_FIELDS = AlbumInfo.IGNORED_FIELDS | {"total_duration"}
+
+
+class AsinAlbumInfo(AudiobookAlbumInfo):
     """An ASIN lookup that did not have local files available for chapter alignment."""
 
 
@@ -312,7 +319,7 @@ class Audible(MetadataSourcePlugin):
         language = data.get("language", "English")
         publisher = data["publisher"]
 
-        return AlbumInfo(
+        return AudiobookAlbumInfo(
             tracks=tracks,
             album=title,
             album_id=None,
@@ -327,6 +334,7 @@ class Audible(MetadataSourcePlugin):
             original_day=day,
             language=language,
             label=publisher,
+            total_duration=format_runtime(sum(track.length or 0 for track in tracks)),
             **common_attributes,
         )
 
@@ -475,6 +483,9 @@ class Audible(MetadataSourcePlugin):
             # The file list supplies the real tracks once the items are known.
             tracks = [LocalTrackInfo(track_id=None, index=1, medium=1, artist=artists, **track_attributes)]
         is_chapter_data_accurate = bool(chapters and chapters.chapters and chapters.is_accurate)
+        runtime_seconds = (book.runtime_length_min or 0) * 60
+        if not runtime_seconds and chapters:
+            runtime_seconds = chapters.runtime_length_sec
 
         # release_date is in in yyyy-mm-dd format
         year = int(release_date[:4])
@@ -499,7 +510,7 @@ class Audible(MetadataSourcePlugin):
                     original_month = original_date.get("month")
                     original_day = original_date.get("day")
 
-        return AlbumInfo(
+        return AudiobookAlbumInfo(
             tracks=tracks,
             album=title,
             album_id=asin,
@@ -517,6 +528,7 @@ class Audible(MetadataSourcePlugin):
             is_chapter_data_accurate=is_chapter_data_accurate,
             language=book.language,
             label=book.publisher,
+            total_duration=format_runtime(runtime_seconds),
             **common_attributes,
         )
 
@@ -688,6 +700,16 @@ class Audible(MetadataSourcePlugin):
 def sort_items_by_path(items):
     """Sort chapter files naturally, decoding Beets paths without losing filesystem bytes."""
     return os_sorted(items, key=lambda item: os.fsdecode(item.path))
+
+
+def format_runtime(seconds: float | None) -> str:
+    """Format an audiobook's runtime for the candidate list."""
+    if not seconds or seconds <= 0:
+        return "unknown runtime"
+
+    hours, remainder = divmod(int(seconds), 3600)
+    minutes_and_seconds = human_seconds_short(remainder)
+    return f"{hours}:{minutes_and_seconds.zfill(5)}" if hours else minutes_and_seconds
 
 
 def is_audiobook(album_type: str, album_types: list[str] | None) -> bool:
