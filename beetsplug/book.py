@@ -67,7 +67,7 @@ class Book:
     narrators: list[Narrator]
     publisher: str
     release_date: str  # yyyy-mm-dd format
-    runtime_length_min: int
+    runtime_length_min: int | None
     series: Series | None
     subtitle: str | None
     summary_html: str
@@ -136,6 +136,9 @@ class Book:
         summary_markdown = md(summary_html)
         # Remove blank lines from the start and end, as well as whitespace from each line
         normalized_summary_markdown = "\n".join([line.strip() for line in summary_markdown.strip().splitlines()])
+        runtime_length_min = b.get("runtimeLengthMin")
+        if not isinstance(runtime_length_min, int) or runtime_length_min <= 0:
+            runtime_length_min = None
         return Book(
             asin=b["asin"],
             authors=[Author(asin=a.get("asin"), name=a["name"]) for a in b["authors"]],
@@ -152,7 +155,7 @@ class Book:
             narrators=[Narrator(name=n["name"]) for n in b["narrators"]],
             publisher=b["publisherName"],
             release_date=b["releaseDate"][:10],  # ignore timestamp from iso8601 string
-            runtime_length_min=b["runtimeLengthMin"],
+            runtime_length_min=runtime_length_min,
             series=series,
             subtitle=b.get("subtitle"),
             summary_html=summary_html,

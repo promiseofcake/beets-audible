@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add the `total_duration` match display field to help distinguish audiobook editions, even when Audible chapters are unavailable.
+
 ## v1.7.1+fork.2 (2026-12-13)
 
 - Credit Lucas Kacher for fork contributions alongside Dickson Tan's original copyright notice.

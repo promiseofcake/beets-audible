@@ -1,8 +1,9 @@
+from datetime import date
 from types import SimpleNamespace
 from urllib.error import HTTPError
 
 import pytest
-from beets import importer, metadata_plugins
+from beets import config, importer, metadata_plugins
 from beets.autotag.distance import Distance
 from beets.autotag.hooks import AlbumInfo, TrackInfo
 from beets.autotag.match import AlbumMatch
@@ -120,7 +121,7 @@ def test_folder_search_and_local_track_order(plugin, monkeypatch, has_chapters):
 
     def get_audnex(path, region, update_mode):
         if path == "/books/BOOK":
-            return BOOK
+            return {**BOOK, "runtimeLengthMin": 641}
         assert path == "/books/BOOK/chapters"
         if not has_chapters:
             raise HTTPError(path, 404, "Not Found", {}, None)
@@ -140,6 +141,7 @@ def test_folder_search_and_local_track_order(plugin, monkeypatch, has_chapters):
     earlier = Item(path=b"/Book/chapter2.m4b", title="Part", track=2, length=30.0)
 
     (info,) = plugin.candidates([later, earlier], None, None, False)
+    assert info.total_duration == "10:41:00"
     # Beets' initial assignment can favor stale embedded track numbers.
     match = AlbumMatch(None, info, {later: info.tracks[0], earlier: info.tracks[1]})
     match.apply_metadata()
@@ -158,9 +160,43 @@ def test_folder_search_and_local_track_order(plugin, monkeypatch, has_chapters):
         task = importer.ImportTask(None, [], [later, earlier])
         task.lookup_candidates(["BOOK"])
         (direct_match,) = task.candidates
+        assert direct_match.info.total_duration == "10:41:00"
         assert direct_match.mapping[earlier].index == 1
         assert direct_match.mapping[later].index == 2
         assert not direct_match.extra_items
+
+
+def test_yaml_candidate_displays_local_runtime_without_writing_it(plugin):
+    metadata = {
+        "title": "Local Book",
+        "releaseDate": date(2020, 1, 1),
+        "authors": ["An Author"],
+        "narrators": ["A Narrator"],
+        "description": "Description",
+        "genres": [],
+        "publisher": "Publisher",
+    }
+    first = Item(path=b"/Book/1.m4b", length=3600)
+    second = Item(path=b"/Book/2.m4b", length=125)
+    info = plugin.get_album_from_yaml_metadata(metadata, [first, second])
+    match = AlbumMatch(Distance(), info, {first: info.tracks[0], second: info.tracks[1]})
+    fields = config["match"]["album_disambig_fields"]
+    previous_fields = fields.get()
+    fields.set(["total_duration"])
+    try:
+        assert match.disambig_string == "1:02:05"
+    finally:
+        fields.set(previous_fields)
+    assert "total_duration" not in info.item_data
+    assert "total_duration" not in match.merged_pairs[0][1]
+
+
+def test_missing_runtime_does_not_hide_audible_candidate(plugin, monkeypatch):
+    book = {key: value for key, value in BOOK.items() if key != "runtimeLengthMin"}
+    monkeypatch.setattr(api, "get_audnex", lambda path, region, mode: book if path == "/books/BOOK" else {})
+
+    info = plugin.get_album_info("BOOK", "us")
+    assert info.total_duration == "unknown runtime"
 
 
 @pytest.mark.parametrize(
