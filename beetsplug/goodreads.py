@@ -4,7 +4,7 @@ from .api import search_goodreads
 
 
 def get_original_date(self, asin: str, authors: str, title: str) -> dict:
-    api_key = self.config["goodreads_apikey"]
+    api_key = self.config["goodreads_apikey"].as_str()
     goodreads_response = search_goodreads(api_key, asin)
     totalresults = goodreads_get_total_result(goodreads_response)
 
@@ -30,34 +30,36 @@ def goodreads_get_best_match(self, response: Element, author: str, title: str) -
     # get all works
     for work in response.findall("./search/results/work"):
         best_book = work.find("best_book")
+        if best_book is None:
+            continue
 
         # remove anything after parenthesis, this is where GR puts series and other non title info
-        gr_title = best_book.find("title").text
+        gr_title = best_book.findtext("title", "")
         gr_title_cleaned = gr_title.split("(")[0].strip()
 
         # remove all spaces from author name. Audible can have names like James S.
         # A. Corey, GR might have James S.A. Corey
-        gr_author = best_book.find("author/name").text
+        gr_author = best_book.findtext("author/name", "")
         gr_author_cleaned = gr_author.replace(" ", "").strip()
 
         # confirm author and titles
         if author_cleaned == gr_author_cleaned and title == gr_title_cleaned:
-            self._log.debug(f"Goodreads match found #{best_book.find('id').text} - {gr_author} {gr_title}")
+            self._log.debug("Goodreads match found #{} - {} {}", best_book.findtext("id"), gr_author, gr_title)
             return work
 
 
 def goodreads_get_total_result(response: Element) -> int:
-    return int(response.findtext("./search/total-results"))
+    return int(response.findtext("./search/total-results", "0"))
 
 
 def parse_original_date(work: Element) -> dict[str, int | None]:
     original_date = {}
     if work is not None:
-        year = work.findtext("original_publication_year")
+        year = work.findtext("original_publication_year", "")
         original_date["year"] = int(year) if year.isdigit() else None
-        month = work.findtext("original_publication_month")
+        month = work.findtext("original_publication_month", "")
         original_date["month"] = int(month) if month.isdigit() else None
-        day = work.findtext("original_publication_day")
+        day = work.findtext("original_publication_day", "")
         original_date["day"] = int(day) if day.isdigit() else None
 
     return original_date

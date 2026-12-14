@@ -2,10 +2,25 @@
 
 ## Unreleased
 
+## v1.7.1+fork.1 (2026-12-13)
+
 ### Features
 
 - Add the `audnex_update` option (`never`, `always` or `fallback`) to control whether Audnex is asked to refresh data from Audible. It defaults to `never`. Previously every request forced a refresh (`update=1`), which Audnex often rejects with HTTP 500, so no candidates were found (#78).
 - Add the `exclude_content_types` option, default `[Podcast]`, to skip Audible search results such as podcast episodes before any Audnex lookups are made.
+
+### Fixes
+
+- Repair the Beets 2.14 region switch and preserve configured ID searches when retrying in a different region.
+- Limit audiobook-specific tag changes and `desc.txt` / `reader.txt` sidecar writes to audiobooks.
+- Fix folder-name matching for untagged files and preserve natural filename order when building tracks from local files.
+- Preserve Audible chapter data when ranking unrelated search results, including when a title normalizes to an empty string. Explicit ASIN imports still respect `match_chapters`.
+- Keep valid search results when individual lookups fail, and use local tracks when Audnex cannot supply chapters.
+- Add network timeouts and bounded retries, avoid logging query credentials, and keep Goodreads failures from blocking imports.
+
+### Maintenance
+
+- Publish fork builds on GitHub Releases and run checks on Python 3.10 and 3.14 in CI.
 
 ## v1.7.1 (2026-09-16)
 

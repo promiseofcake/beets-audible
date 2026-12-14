@@ -10,11 +10,11 @@ Core plugin code lives under `beetsplug/`. `audible.py` wires the plugin into Be
 
 ## Development Setup
 
-Install [uv](https://docs.astral.sh/uv/#getting-started) first, then install dependencies with `uv sync --locked --all-extras --dev`. Verify the plugin loads with `uv run beet -v version` (ensure `audible` shows up in the plugin list). Avoid installing `beets-copyartifacts3` in the same environment during development—it breaks running the plugin from source.
+Install [uv](https://docs.astral.sh/uv/#getting-started) first, then install dependencies from a local cache with `uv sync --locked --all-extras --dev` or use the wheelhouse instructions in `development.md`. Verify the plugin loads with `uv run --no-sync beet -v version` (ensure `audible` shows up in the plugin list). Avoid installing `beets-copyartifacts3` in the same environment during development—it breaks running the plugin from source.
 
 ## Build, Test, and Development Commands
 
-Use uv for reproducible environments: `uv run beet -v version` verifies the plugin loads in an isolated Beets session, and `uv run beet <command>` lets you execute arbitrary Beets commands while you work. Run tests with `uv run pytest` (or plain `pytest` once dependencies are installed). Run formatting and lint checks with Ruff: `uv run ruff format --check beetsplug tests` and `uv run ruff check beetsplug tests`. For local fixes, use `uv run ruff format` and `uv run ruff check --fix`. Build artifacts with `uv build` before publishing, and keep `uv.lock` aligned with dependency changes.
+uv runs offline by default. Use `uv run --no-sync beet <command>` in the prepared environment. Run tests with `uv run --no-sync pytest` and check formatting and lint with `uv run --no-sync ruff format --check beetsplug tests` and `uv run --no-sync ruff check beetsplug tests`. Keep `uv.lock` aligned with dependency and version changes. Publish fork builds on GitHub Releases as described in `development.md`.
 
 ## Coding Style & Naming Conventions
 
@@ -31,7 +31,7 @@ Target Python >=3.10. Follow Ruff formatting and linting defaults configured in 
 
 ## Testing Guidelines
 
-Pytest is the primary framework. Name tests `test_<behavior>()` inside modules that mirror the code under test. Before submitting, run `uv run pytest`, `uv run ruff format --check beetsplug tests`, and `uv run ruff check beetsplug tests`. When adding API integrations, stub external calls and cover both success and error paths; regression tests should assert Beets emits the expected fields (author, narrator, paths).
+Pytest is the primary framework. Name tests `test_<behavior>()` inside modules that mirror the code under test. Run the local checks above before submitting. When adding API integrations, stub external calls and cover both success and error paths; regression tests should assert Beets emits the expected fields (author, narrator, paths).
 
 ## Commit & Pull Request Guidelines
 

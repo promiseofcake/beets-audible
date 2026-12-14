@@ -2,16 +2,17 @@ import datetime
 import os
 import pathlib
 import re
-import urllib.error
 from contextlib import suppress
+from contextvars import ContextVar
+from http.client import HTTPException
 from tempfile import NamedTemporaryFile
+from xml.etree.ElementTree import ParseError
 
 import mediafile
 import yaml
 from beets import importer, ui, util
 from beets.autotag.distance import distance
 from beets.autotag.hooks import AlbumInfo, TrackInfo
-from beets.autotag.match import assign_items
 from beets.metadata_plugins import MetadataSourcePlugin
 from beets.util import PromptChoice, get_most_common_tags
 from beets.util.color import colorize
@@ -27,6 +28,16 @@ from .api import (
     search_audible,
 )
 from .goodreads import get_original_date
+
+lookup_region: ContextVar[str | None] = ContextVar("audible_lookup_region", default=None)
+
+
+class LocalTrackInfo(TrackInfo):
+    """A track whose title, length and order come from the imported files."""
+
+
+class AsinAlbumInfo(AlbumInfo):
+    """An ASIN lookup that did not have local files available for chapter alignment."""
 
 
 class Audible(MetadataSourcePlugin):
@@ -132,7 +143,7 @@ class Audible(MetadataSourcePlugin):
         """Returns a list of AlbumInfo objects for Audible search results
         matching an album and artist (if not various).
         """
-        folder_path = pathlib.Path(items[0].path.decode()).parent
+        folder_path = pathlib.Path(os.fsdecode(items[0].path)).parent
         yml_metadata_file_path = folder_path / "metadata.yml"
         if yml_metadata_file_path.is_file():
             self._log.debug("Reading data from metadata.yml")
@@ -144,14 +155,16 @@ class Audible(MetadataSourcePlugin):
                 self._log.error("Error while reading data from metadata.yml", exc_info=True)
                 return []
 
-        if not album and not artist:
+        search_title = (album or "").strip()
+        if not search_title and not artist:
             folder_name = folder_path.name
             self._log.warning(
                 f"Files missing album and artist tags. Attempting query based on folder name {folder_name}"
             )
-            query = folder_name
+            search_title = folder_name
+            query = search_title
         else:
-            query = album if va_likely else f"{album} {artist}"
+            query = search_title if va_likely and search_title else f"{search_title} {artist or ''}".strip()
 
         # Strip medium information from query, Things like "CD1" and "disk 1"
         # can also negate an otherwise positive result.
@@ -174,20 +187,26 @@ class Audible(MetadataSourcePlugin):
             # as well as changing multiple consecutive spaces in the string to a single space
             normalized_book_title = re.sub(punctuation, "", a.album.strip().lower())
             normalized_book_title = " ".join(normalized_book_title.split())
-            normalized_album_name = re.sub(abridged_indicator, "", album.strip().lower())
+            normalized_album_name = re.sub(abridged_indicator, "", search_title.strip().lower())
             normalized_album_name = re.sub(punctuation, "", normalized_album_name)
 
             normalized_album_name = " ".join(normalized_album_name.split())
             self._log.debug(f"Matching album name {normalized_album_name} with book title {normalized_book_title}")
             # account for different length strings
-            is_likely_match = (
+            is_likely_match = bool(normalized_album_name and normalized_book_title) and (
                 normalized_album_name in normalized_book_title or normalized_book_title in normalized_album_name
             )
             is_chapterized = len(a.tracks) == len(items)
             # matching doesn't work well if the number of files in the album doesn't match the number of chapters
             # As a workaround, return the same number of tracks as the number of files.
             # This white lie is a workaround but works extraordinarily well
-            if self.config["match_chapters"] and is_likely_match and is_chapterized and not is_chapter_data_accurate:
+            if (
+                self.config["match_chapters"]
+                and is_likely_match
+                and is_chapterized
+                and not isinstance(a.tracks[0], LocalTrackInfo)
+                and not is_chapter_data_accurate
+            ):
                 # Logging this for now because this situation
                 # is technically possible (based on the API) but unsure how often it happens
                 self._log.warning(f"Chapter data for {a.album} could be inaccurate.")
@@ -202,16 +221,21 @@ class Audible(MetadataSourcePlugin):
 
     def maybe_align_tracks_with_items(self, album_info, items, *, is_likely_match=True) -> int | None:
         """Override chapter data from Audible with the current file list when needed."""
-        if not is_likely_match or not items or not album_info.tracks:
+        if not items or not album_info.tracks:
             return None
 
+        first_track = album_info.tracks[0]
         is_chapterized = len(album_info.tracks) == len(items)
-        if self.config["match_chapters"] and is_chapterized:
+        if isinstance(first_track, LocalTrackInfo):
+            # An untitled template stands in for missing chapters until the files are known.
+            if is_chapterized and first_track.title is not None:
+                return None
+        elif not is_likely_match or (self.config["match_chapters"] and is_chapterized):
             return None
 
         chapter_count_from_audible = len(album_info.tracks)
 
-        common_track_attributes = dict(album_info.tracks[0])
+        common_track_attributes = dict(first_track)
         del common_track_attributes["index"]
         del common_track_attributes["length"]
         del common_track_attributes["title"]
@@ -220,12 +244,9 @@ class Audible(MetadataSourcePlugin):
         # Use natural sorting instead of lexigraphical to avoid this order:
         # chapter 1, 10, 12, ..., 19, 2, etc
         # This does work correctly when the album has multiple disks
-        # using the bytestring_path function from Beets is needed for correctness
-        # I was noticing inaccurate sorting if using str to convert paths to strings
-        naturally_sorted_items = os_sorted(items, key=lambda i: util.bytestring_path(i.path))
         album_info.tracks = [
-            TrackInfo(**common_track_attributes, title=item.title, length=item.length, index=i + 1)
-            for i, item in enumerate(naturally_sorted_items)
+            LocalTrackInfo(**common_track_attributes, title=item.title, length=item.length, index=i + 1)
+            for i, item in enumerate(sort_items_by_path(items))
         ]
         return chapter_count_from_audible
 
@@ -271,10 +292,9 @@ class Audible(MetadataSourcePlugin):
         }
         track_attributes = {**common_attributes, "composers": data["narrators"]}
 
-        naturally_sorted_items = os_sorted(items, key=lambda i: util.bytestring_path(i.path))
         # populate tracks by using some of the info from the files being imported
         tracks = [
-            TrackInfo(
+            LocalTrackInfo(
                 **track_attributes,
                 track_id=None,
                 artist=artists,
@@ -283,7 +303,7 @@ class Audible(MetadataSourcePlugin):
                 title=item.title,
                 medium=1,
             )
-            for i, item in enumerate(naturally_sorted_items)
+            for i, item in enumerate(sort_items_by_path(items))
         ]
 
         year = release_date.year
@@ -318,7 +338,8 @@ class Audible(MetadataSourcePlugin):
         asin = album_id
         self._log.debug(f"Searching for book {asin}")
         try:
-            return self.get_album_info(asin, self.config["region"].get())
+            info = self.get_album_info(asin, lookup_region.get() or self.config["region"].get())
+            return AsinAlbumInfo(**info)
         except Exception:
             # TODO: handle errors properly and distinguish between general errors and 404s
             self._log.debug(f"Exception while getting book {asin}", exc_info=True)
@@ -328,40 +349,34 @@ class Audible(MetadataSourcePlugin):
         """Returns a list of AlbumInfo objects for an Audible search query."""
 
         try:
-            results = search_audible(query, region)
+            products = search_audible(query, region)["products"]
+            if not isinstance(products, list):
+                raise ValueError("Audible search response has no product list")
         except Exception:
             self._log.warning("Could not connect to Audible API while searching for {0!r}", query, exc_info=True)
             return []
 
-        try:
-            products = results["products"]
-            today = datetime.datetime.now().strftime("%Y-%m-%d")
-            products_without_unreleased_entries = [p for p in products if p["release_date"] <= today]
-            if len(products_without_unreleased_entries) < len(products):
-                # see https://github.com/laxamentumtech/audnexus/issues/239
-                self._log.info(
-                    f"Excluded {len(products) - len(products_without_unreleased_entries)} books which have"
-                    f" not been released from consideration."
-                )
-            # Keyword searches can also return e.g. podcast episodes, which Audnex can't fetch and which
-            # are never the book being imported, so skip them before making any Audnex requests.
-            excluded_types = set(self.config["exclude_content_types"].as_str_seq())
-            candidates = [p for p in products_without_unreleased_entries if p.get("content_type") not in excluded_types]
-            if len(candidates) < len(products_without_unreleased_entries):
-                self._log.info(
-                    f"Excluded {len(products_without_unreleased_entries) - len(candidates)} results with content"
-                    f" type in {sorted(excluded_types)} from consideration."
-                )
-            out = []
-            for p in candidates:
-                try:
-                    out.append(self.get_album_info(p["asin"], region))
-                except urllib.error.HTTPError:
-                    self._log.debug("Error while fetching book information from Audnex", exc_info=True)
-            return out
-        except Exception:
-            self._log.warning("Error while fetching book information from Audnex", exc_info=True)
-            return []
+        today = datetime.date.today()
+        excluded_types = self.config["exclude_content_types"].as_str_seq()
+        albums = []
+        for product in products:
+            if not isinstance(product, dict) or not isinstance(asin := product.get("asin"), str) or not asin:
+                self._log.debug("Skipping Audible search result without an ASIN")
+                continue
+            if product.get("content_type") in excluded_types:
+                self._log.debug("Skipping excluded Audible content type for {}", asin)
+                continue
+            release_date = product.get("release_date")
+            if isinstance(release_date, str):
+                with suppress(ValueError):
+                    if datetime.date.fromisoformat(release_date[:10]) > today:
+                        self._log.debug("Skipping unreleased Audible product {}", asin)
+                        continue
+            try:
+                albums.append(self.get_album_info(asin, region))
+            except (OSError, HTTPException, AttributeError, KeyError, TypeError, ValueError):
+                self._log.debug("Error while fetching book {} from Audnex", asin, exc_info=True)
+        return albums
 
     def get_album_info(self, asin, region) -> AlbumInfo:
         """Returns an AlbumInfo object for a book given its asin."""
@@ -453,9 +468,13 @@ class Audible(MetadataSourcePlugin):
                 length=c.length_ms / 1000,
                 **track_attributes,
             )
-            for i, c in enumerate(chapters.chapters)
+            for i, c in enumerate(chapters.chapters if chapters else [])
         ]
-        is_chapter_data_accurate = chapters.is_accurate
+        if not tracks:
+            # Beets needs at least one track to score the initial candidate.
+            # The file list supplies the real tracks once the items are known.
+            tracks = [LocalTrackInfo(track_id=None, index=1, medium=1, artist=artists, **track_attributes)]
+        is_chapter_data_accurate = bool(chapters and chapters.chapters and chapters.is_accurate)
 
         # release_date is in in yyyy-mm-dd format
         year = int(release_date[:4])
@@ -469,11 +488,16 @@ class Audible(MetadataSourcePlugin):
         original_day = day
 
         if self.config["goodreads_apikey"]:
-            original_date = get_original_date(self, asin, authors, title)
-            if original_date.get("year") is not None:
-                original_year = original_date.get("year")
-                original_month = original_date.get("month")
-                original_day = original_date.get("day")
+            try:
+                original_date = get_original_date(self, asin, authors, title)
+            except (OSError, HTTPException, ParseError, ValueError):
+                # Goodreads is optional. Avoid logging exceptions that may contain the request URL and key.
+                self._log.debug("Could not load Goodreads publication date for {}", asin)
+            else:
+                if original_date.get("year") is not None:
+                    original_year = original_date.get("year")
+                    original_month = original_date.get("month")
+                    original_day = original_date.get("day")
 
         return AlbumInfo(
             tracks=tracks,
@@ -512,12 +536,17 @@ class Audible(MetadataSourcePlugin):
 
     @staticmethod
     def on_write(item, path, tags) -> None:
+        album_type = tags.get("albumtype", item.albumtype)
+        album_types = tags.get("albumtypes", item.albumtypes)
+        if not is_audiobook(album_type, album_types):
+            return
+
         # Strip unwanted tags that Beets automatically adds
         tags["mb_albumid"] = None
         tags["mb_trackid"] = None
         tags["lyrics"] = None
         tags["bpm"] = None
-        if path.endswith(b"m4b"):
+        if path.lower().endswith(b".m4b"):
             # audiobook media type, see https://exiftool.org/TagNames/QuickTime.html
             tags["desc"] = tags.get("comments")
             tags["itunes_media_type"] = 2
@@ -569,11 +598,13 @@ class Audible(MetadataSourcePlugin):
             task.album.store()
 
     def write_book_description_and_narrator(self, items) -> None:
-        """Write description.txt, reader.txt and cover art"""
-        if len(items) == 0:
+        """Write audiobook description and narrator sidecar files."""
+        if not items:
             return
 
         item = items[0]
+        if not is_audiobook(item.albumtype, item.albumtypes):
+            return
         destination = os.path.dirname(item.path)
 
         if self.config["write_description_file"]:
@@ -588,24 +619,28 @@ class Audible(MetadataSourcePlugin):
 
     def on_album_matched(self, match) -> None:
         """Adjust final album matches to align tracks with imported files where needed."""
-        if match.info.data_source != self.data_source:
+        if match.info.data_source not in (self.data_source, "YAML"):
             return
 
         # AlbumMatch carries matched and unmatched items separately; use both so
         # manual ASIN matches can align against the full import task.
         all_items = match.items + match.extra_items
-        chapter_count_from_audible = self.maybe_align_tracks_with_items(match.info, all_items, is_likely_match=True)
-        if chapter_count_from_audible is None:
+        # Search candidates already made the alignment decision using the title.
+        if isinstance(match.info, AsinAlbumInfo):
+            self.maybe_align_tracks_with_items(match.info, all_items)
+
+        tracks = match.info.tracks
+        if not tracks or not isinstance(tracks[0], LocalTrackInfo) or len(tracks) != len(all_items):
             return
 
-        item_info_pairs, extra_items, extra_tracks = assign_items(all_items, match.info.tracks)
+        item_info_pairs = list(zip(sort_items_by_path(all_items), tracks, strict=True))
         match.mapping = dict(item_info_pairs)
-        match.extra_items = extra_items
-        match.extra_tracks = extra_tracks
-        match.distance = distance(get_most_common_tags(all_items), match.info, item_info_pairs, len(extra_items))
+        match.extra_items = []
+        match.extra_tracks = []
+        match.distance = distance(get_most_common_tags(all_items), match.info, item_info_pairs, 0)
 
     def before_choose_candidate_event(self, session, task) -> list[PromptChoice]:
-        return [PromptChoice("n", "regioN switch", self.book_level_region_switch)]
+        return [PromptChoice("n", "regioN switch", self.book_level_region_switch)] if task.is_album else []
 
     def book_level_region_switch(self, session, task) -> None:
         """Prompts the book level region value"""
@@ -643,7 +678,21 @@ class Audible(MetadataSourcePlugin):
 
         ui.print_("Current book region code:", colorize(color_name, current_book_region_code))
 
-        task.lookup_candidates()
+        token = lookup_region.set(get_item_region(task.items[0]))
+        try:
+            task.lookup_candidates(session.config["search_ids"].as_str_seq())
+        finally:
+            lookup_region.reset(token)
+
+
+def sort_items_by_path(items):
+    """Sort chapter files naturally, decoding Beets paths without losing filesystem bytes."""
+    return os_sorted(items, key=lambda item: os.fsdecode(item.path))
+
+
+def is_audiobook(album_type: str, album_types: list[str] | None) -> bool:
+    """Recognize both the legacy and list-valued audiobook tags."""
+    return album_type == "audiobook" or "audiobook" in (album_types or [])
 
 
 def get_item_region(item) -> str | None:

@@ -1,6 +1,6 @@
 [project]
 name = "beets-audible"
-version = "1.7.1"
+version = "1.7.1+fork.1"
 description = "Beets plugin for audiobook management"
 authors = [
     { name = "Dickson Tan", email = "dickson.tan.2013@gmail.com" }
@@ -40,6 +40,9 @@ dev = [
 requires = ["uv_build>=0.12.0,<0.13.0"]
 build-backend = "uv_build"
 
+[tool.uv]
+offline = true
+
 [tool.uv.build-backend]
 module-root = ""
 module-name = "beetsplug"
@@ -68,8 +71,7 @@ select = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/Neurrone/beets-audible"
-Documentation = "https://github.com/Neurrone/beets-audible"
-Repository = "https://github.com/Neurrone/beets-audible"
-Issues = "https://github.com/Neurrone/beets-audible/issues"
-Changelog = "https://github.com/Neurrone/beets-audible/blob/main/CHANGELOG.md"
+Repository = "https://github.com/promiseofcake/beets-audible"
+Issues = "https://github.com/promiseofcake/beets-audible/issues"
+Changelog = "https://github.com/promiseofcake/beets-audible/blob/main/CHANGELOG.md"
+Upstream = "https://github.com/Neurrone/beets-audible"

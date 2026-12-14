@@ -14,9 +14,15 @@ This Beets plugin solves both problems.
 
 ## Installation
 
-To run from source, see [development setup](development.md)
+This is a maintained fork of [Neurrone/beets-audible](https://github.com/Neurrone/beets-audible). Download fork builds from [GitHub Releases](https://github.com/promiseofcake/beets-audible/releases) and report fork issues in the [fork's issue tracker](https://github.com/promiseofcake/beets-audible/issues).
 
-1. Install via pip: `pip install beets-audible`. See the next section instead if you're running Beets in Docker (highly recommended as it makes it easier to maintain a separate Beets installation dedicated to audiobooks).
+1. Download the `.whl` from the release you want and install it into the Python environment where you run Beets. For example:
+
+   ```sh
+   python -m pip install './beets_audible-1.7.1+fork.1-py3-none-any.whl'
+   ```
+
+   For an offline install, add `--no-index --find-links /path/to/wheelhouse` and supply the dependencies in that wheelhouse. For installation from source, see [development setup](development.md). For Docker, see below.
 2. Use a separate beets config and database for managing audiobooks. This is the recommended Beets config for this plugin:
 
    ```yaml
@@ -105,6 +111,8 @@ To run from source, see [development setup](development.md)
        volumes:
          - ./config:/config
          - ./scripts:/custom-cont-init.d
+         - /path/to/beets-audible-checkout:/plugin-source:ro
+         - /path/to/wheelhouse:/wheelhouse:ro
          - /path/to/audiobooks:/audiobooks
          - /path/to/import/books/from:/input
        restart: unless-stopped
@@ -115,10 +123,10 @@ To run from source, see [development setup](development.md)
    ```sh
    #!/bin/bash
    echo "Installing dependencies..."
-   pip install --no-cache-dir beets-audible
+   pip --disable-pip-version-check install --no-index --find-links /wheelhouse /plugin-source
    ```
 
-4. Spin up the container: `docker-compose up -d`
+4. Use a wheelhouse compatible with the container's Python and platform. Spin up the container: `docker-compose up -d`
 5. Update the config in `config/config.yaml` as described above.
 6. In the docker container, run the `beet --version` command and verify that the audible plugin appears in the list of plugins.
 
@@ -148,7 +156,7 @@ If you're not getting a match for a book, try the following:
    - Press `N` to set region for a book when Beets prompts you about not being able to find a match or if it is incorrect.
 4. Specify the book's data by using `metadata.yml` if it isn't on Audible (see the next section).
 
-The plugin gets chapter data of each book and tries to match them to the imported files if and only if the number of imported files is the same as the number of chapters from Audible. This can fail and cause inaccurate track assignments if the lengths of the files don't match Audible's chapter data. If this happens, set the config option `match_chapters` to `false` temporarily and try again, and remember to uncomment that line once done.
+When `match_chapters` is enabled, the plugin can use Audible chapter metadata if the number of imported files matches the chapter count. If chapter data is unavailable, the counts differ, or `match_chapters` is disabled, the plugin uses the local tracks in natural filename order. Equal counts can still lead to inaccurate assignments when the files don't match the chapter lengths; set `match_chapters: false` and retry in that case.
 
 ### Goodreads for original work first published date
 

@@ -1,4 +1,6 @@
 import json
+import logging
+from io import BytesIO
 from urllib.error import HTTPError
 
 import pytest
@@ -70,3 +72,51 @@ def test_fallback_refreshes_when_cache_fails(requests):
 def test_invalid_mode_rejected(requests):
     with pytest.raises(ValueError, match="audnex update mode"):
         api.get_audnex("/books/B1", "us", "sometimes")
+
+
+def test_transient_failures_use_timeout_and_backoff(monkeypatch):
+    timeouts = []
+    delays = []
+
+    def urlopen(req, *, timeout):
+        timeouts.append(timeout)
+        if len(timeouts) < 3:
+            raise TimeoutError("Request timed out")
+        return BytesIO(b"response")
+
+    monkeypatch.setattr(api.request, "urlopen", urlopen)
+    monkeypatch.setattr(api, "sleep", delays.append)
+    assert api.make_request("https://example.com/resource") == b"response"
+    assert timeouts == [api.REQUEST_TIMEOUT] * 3
+    assert delays == [2, 4]
+
+
+@pytest.mark.parametrize(("retry_after", "delay"), [("not a date", 2), ("10", 10), ("9999", api.MAX_RETRY_DELAY)])
+def test_rate_limit_delay_is_bounded(monkeypatch, retry_after, delay):
+    delays = []
+
+    def urlopen(req, *, timeout):
+        if not delays:
+            raise HTTPError(req.full_url, 429, "Too Many Requests", {"Retry-After": retry_after}, None)
+        return BytesIO(b"response")
+
+    monkeypatch.setattr(api.request, "urlopen", urlopen)
+    monkeypatch.setattr(api, "sleep", delays.append)
+    assert api.make_request("https://example.com/resource") == b"response"
+    assert delays == [delay]
+
+
+def test_permanent_http_error_is_not_retried_or_logged_with_query(monkeypatch, caplog):
+    delays = []
+
+    def urlopen(req, *, timeout):
+        raise HTTPError(req.full_url, 404, "The URL contains key=secret", {}, None)
+
+    monkeypatch.setattr(api.request, "urlopen", urlopen)
+    monkeypatch.setattr(api, "sleep", delays.append)
+    with caplog.at_level(logging.DEBUG, logger=api.__name__), pytest.raises(HTTPError):
+        api.make_request("https://example.com/resource?key=secret")
+
+    assert not delays
+    assert "example.com/resource" in caplog.text
+    assert "secret" not in caplog.text

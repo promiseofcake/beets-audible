@@ -213,19 +213,25 @@ class BookChapters:
         """
         Creates a `BookChapters` instance from audnex's /book/{asin}/chapters endpoint
         """
+        chapters = []
+        for chapter in c["chapters"]:
+            length_ms = chapter["lengthMs"]
+            title = chapter["title"]
+            if not isinstance(length_ms, int) or length_ms < 0 or not isinstance(title, str):
+                raise ValueError("Audnex chapter is missing a valid duration or title")
+            chapters.append(
+                Chapter(
+                    length_ms=length_ms,
+                    start_offset_ms=chapter["startOffsetMs"],
+                    start_offset_sec=chapter["startOffsetSec"],
+                    title=title,
+                )
+            )
         return BookChapters(
             asin=c["asin"],
             bran_intro_duration_ms=c["brandIntroDurationMs"],
             brand_outro_duration_ms=c["brandOutroDurationMs"],
-            chapters=[
-                Chapter(
-                    length_ms=c["lengthMs"],
-                    start_offset_ms=c["startOffsetMs"],
-                    start_offset_sec=c["startOffsetSec"],
-                    title=c["title"],
-                )
-                for c in c["chapters"]
-            ],
+            chapters=chapters,
             is_accurate=c["isAccurate"],
             runtime_length_ms=c["runtimeLengthMs"],
             runtime_length_sec=c["runtimeLengthSec"],
